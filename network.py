@@ -1,4 +1,5 @@
 """Carrega e valida a rede P2P a partir de um arquivo YAML."""
+import re
 from collections import deque
 
 import yaml
@@ -73,27 +74,61 @@ class Network:
         return "\n".join(lines)
 
 
-def load_network(path):
-    with open(path, encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+class ConfigError(Exception):
+    """Arquivo de configuração ausente ou mal formatado."""
 
-    resources = {
-        str(node): set(_split(items)) for node, items in (cfg.get("resources") or {}).items()
-    }
+
+def load_network(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+    except OSError as e:
+        raise ConfigError(f"não foi possível abrir '{path}': {e.strerror}") from e
+    except yaml.YAMLError as e:
+        raise ConfigError(f"'{path}' não é um YAML/JSON válido:\n{e}") from e
+
+    if not isinstance(cfg, dict):
+        raise ConfigError(f"'{path}' deve conter os campos num_nodes, min_neighbors, "
+                          "max_neighbors, resources e edges")
+
+    params = {}
+    for key in ("num_nodes", "min_neighbors", "max_neighbors"):
+        if key not in cfg:
+            raise ConfigError(f"campo obrigatório ausente: {key}")
+        try:
+            params[key] = int(cfg[key])
+        except (TypeError, ValueError):
+            raise ConfigError(f"{key} deve ser um número inteiro (veio {cfg[key]!r})") from None
+
+    raw_resources = cfg.get("resources") or {}
+    if not isinstance(raw_resources, dict):
+        raise ConfigError("resources deve ter o formato 'nó: recurso1, recurso2'")
+    resources = {str(node): set(_split(items)) for node, items in raw_resources.items()}
+
+    return Network(resources=resources, edges=_parse_edges(cfg.get("edges")), **params)
+
+
+def _parse_edges(raw):
+    """Aceita as arestas como lista (`- n1, n2` ou `[n1, n2]`) ou no formato do
+    enunciado, uma por linha sem hífen (`n1, n2`). Nesse último caso o YAML junta
+    as linhas num único texto ('n1, n2 n2, n3'), então separamos de 2 em 2 nomes."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        names = re.split(r"[\s,]+", raw.strip())
+        if len(names) % 2:
+            raise ConfigError(f"arestas mal formatadas (número ímpar de nós): {raw!r}")
+        return list(zip(names[0::2], names[1::2]))
+    if not isinstance(raw, list):
+        raise ConfigError("edges deve ser uma lista de pares 'n1, n2'")
+
     edges = []
-    for edge in cfg.get("edges") or []:
+    for edge in raw:
         parts = _split(edge)
         if len(parts) != 2:
-            raise ValueError(f"aresta mal formatada: {edge!r}")
+            raise ConfigError(f"aresta mal formatada: {edge!r} (esperado 'n1, n2')")
         edges.append((parts[0], parts[1]))
-
-    return Network(
-        num_nodes=int(cfg["num_nodes"]),
-        min_neighbors=int(cfg["min_neighbors"]),
-        max_neighbors=int(cfg["max_neighbors"]),
-        resources=resources,
-        edges=edges,
-    )
+    return edges
 
 
 def _split(value):
@@ -114,7 +149,10 @@ def _natural_key(name):
 if __name__ == "__main__":
     import sys
 
-    net = load_network(sys.argv[1])
+    try:
+        net = load_network(sys.argv[1])
+    except ConfigError as e:
+        sys.exit(f"Erro na configuração: {e}")
     errs = net.validate()
     print(net.summary())
     print("\nVálida!" if not errs else "\nErros:\n  - " + "\n  - ".join(errs))

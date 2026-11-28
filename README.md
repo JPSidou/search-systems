@@ -57,6 +57,10 @@ edges:
   # ...
 ```
 
+As arestas também podem ser escritas exatamente como no enunciado, uma por
+linha sem hífen (`n1, n2`), ou o arquivo inteiro em JSON. Arquivo inexistente,
+mal formatado ou com campo faltando gera uma mensagem de erro clara.
+
 Ao carregar, o programa verifica e lista todos os erros encontrados:
 
 1. A rede não pode estar particionada (tem que ser conexa).

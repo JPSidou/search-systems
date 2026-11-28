@@ -5,7 +5,7 @@ Uso: .venv/bin/python main.py configs/esparsa12.yaml
 import random
 import sys
 
-from network import load_network
+from network import ConfigError, load_network
 from search import ALGORITHMS, search
 
 HELP = f"""Comandos:
@@ -76,7 +76,11 @@ def main():
         print("uso: python3 main.py <arquivo_config.yaml>")
         sys.exit(1)
 
-    net = load_network(sys.argv[1])
+    try:
+        net = load_network(sys.argv[1])
+    except ConfigError as e:
+        print(f"Erro na configuração: {e}")
+        sys.exit(1)
     errors = net.validate()
     if errors:
         print("Configuração INVÁLIDA:")
