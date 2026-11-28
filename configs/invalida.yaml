@@ -1,0 +1,17 @@
+# Rede inválida, usada para demonstrar as validações
+num_nodes: 6
+min_neighbors: 1
+max_neighbors: 2
+resources:
+  n1: r1
+  n2: r2
+  n3: r3
+  n4:
+  n5: r5
+  n6: r6
+edges:
+  - n1, n2
+  - n1, n3
+  - n1, n4
+  - n2, n2
+  - n5, n6
