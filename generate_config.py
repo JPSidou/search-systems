@@ -1,12 +1,16 @@
 """Gera uma rede P2P aleatória (e válida) no formato YAML do trabalho.
 
 Uso: python3 generate_config.py <num_nodes> <min_neighbors> <max_neighbors> <saida.yaml> [seed]
-Ex.: python3 generate_config.py 50 2 5 configs/aleatoria50.yaml 7
+Ex.: python3 generate_config.py 50 2 3 configs/aleatoria50.yaml 7
+
+min/max definem o grau sorteado para cada nó e devem ficar dentro da
+restrição do enunciado (2 a 3 vizinhos). Ex.: "3 3" gera uma rede em que todo
+nó tem 3 vizinhos. O arquivo gerado usa sempre min_neighbors=2 e max_neighbors=3.
 """
 import random
 import sys
 
-from network import load_network
+from network import MAX_NEIGHBORS, MIN_NEIGHBORS, load_network
 
 
 def generate(num_nodes, min_nb, max_nb, rng):
@@ -35,6 +39,8 @@ def generate(num_nodes, min_nb, max_nb, rng):
     for a in nodes:
         while len(nb[a]) < min_nb:
             options = [b for b in nodes if b != a and b not in nb[a] and len(nb[b]) < max_nb]
+            if not options:
+                sys.exit(f"não deu para dar {min_nb} vizinhos a {a} com essa seed (tente outra)")
             connect(a, rng.choice(options))
 
     # Recursos: 1 a 3 recursos únicos por nó (r1, r2, ...)
@@ -51,10 +57,11 @@ def generate(num_nodes, min_nb, max_nb, rng):
 
 def to_yaml(num_nodes, min_nb, max_nb, nodes, resources, edges, seed):
     lines = [
-        f"# Rede aleatória gerada por generate_config.py (seed={seed})",
+        f"# Rede aleatória gerada por generate_config.py "
+        f"(seed={seed}, grau sorteado entre {min_nb} e {max_nb})",
         f"num_nodes: {num_nodes}",
-        f"min_neighbors: {min_nb}",
-        f"max_neighbors: {max_nb}",
+        f"min_neighbors: {MIN_NEIGHBORS}",
+        f"max_neighbors: {MAX_NEIGHBORS}",
         "resources:",
     ]
     lines += [f"  {n}: {', '.join(resources[n])}" for n in nodes]
@@ -69,6 +76,8 @@ def main():
         sys.exit(1)
     num_nodes, min_nb, max_nb = map(int, sys.argv[1:4])
     out = sys.argv[4]
+    if not MIN_NEIGHBORS <= min_nb <= max_nb <= MAX_NEIGHBORS:
+        sys.exit(f"min/max devem respeitar {MIN_NEIGHBORS} <= min <= max <= {MAX_NEIGHBORS}")
     seed = int(sys.argv[5]) if len(sys.argv) == 6 else random.randrange(10**6)
 
     rng = random.Random(seed)

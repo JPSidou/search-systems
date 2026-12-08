@@ -10,7 +10,9 @@ INVOLVED = "#f2a600"  # recebeu a requisição
 FOUND = "#e8453c"     # dono do recurso / respondeu
 # Cores das mensagens
 QUERY = "#257de0"
+BACKTRACK = "#8e5bd6"
 REPLY = "#f47230"
+MSG_COLORS = {"query": QUERY, "backtrack": BACKTRACK, "reply": REPLY}
 
 
 def _graph(net):
@@ -21,9 +23,16 @@ def _graph(net):
 
 
 def _layout(net, g):
-    """Posição fixa dos nós (mesma rede = mesmo desenho)."""
-    if not hasattr(net, "_pos"):
-        net._pos = nx.spring_layout(g, seed=7, k=1.5 / len(g) ** 0.5, iterations=200)
+    """Posição fixa dos nós (mesma rede = mesmo desenho). Depois de um join ou
+    leave, os nós que já existiam ficam no lugar e só os novos são posicionados."""
+    k = 1.5 / len(g) ** 0.5
+    old = {n: p for n, p in getattr(net, "_pos", {}).items() if n in g}
+    if not old:
+        net._pos = nx.spring_layout(g, seed=7, k=k, iterations=200)
+    elif len(old) < len(g):
+        net._pos = nx.spring_layout(g, pos=old, fixed=list(old), seed=7, k=k, iterations=200)
+    else:
+        net._pos = old
     return net._pos
 
 
@@ -60,9 +69,9 @@ def animate_search(net, result, origin, resource, algo, ttl, save_path=None, int
     def frame(i):
         ax.clear()
         colors = {origin: ORIGIN}
-        for kind, a, b in events[:i]:
-            if kind == "query" and b not in colors:
-                colors[b] = INVOLVED
+        for m in events[:i]:
+            if m.kind == "query" and m.receiver not in colors:
+                colors[m.receiver] = INVOLVED
         done = i >= len(events)
         if done and result["found"]:
             replier = result["path"][-1]
@@ -71,16 +80,24 @@ def animate_search(net, result, origin, resource, algo, ttl, save_path=None, int
         g, pos = _draw_base(net, ax, colors)
 
         # mensagens já enviadas (fracas) + mensagem atual (forte)
-        sent = [(a, b) for kind, a, b in events[:i] if kind == "query"]
-        nx.draw_networkx_edges(g, pos, edgelist=sent, ax=ax, edge_color=QUERY,
-                               width=1.5, alpha=0.35)
-        replies = [(a, b) for kind, a, b in events[:i] if kind == "reply"]
-        nx.draw_networkx_edges(g, pos, edgelist=replies, ax=ax, edge_color=REPLY, width=3.5)
+        for kind, width, alpha in (("query", 1.5, 0.35), ("backtrack", 2, 0.6),
+                                   ("reply", 3.5, 1)):
+            done_edges = [(m.sender, m.receiver) for m in events[:i] if m.kind == kind]
+            nx.draw_networkx_edges(g, pos, edgelist=done_edges, ax=ax,
+                                   edge_color=MSG_COLORS[kind], width=width, alpha=alpha)
         if 0 < i <= len(events):
-            kind, a, b = events[i - 1]
-            nx.draw_networkx_edges(nx.DiGraph([(a, b)]), pos, ax=ax, arrows=True,
-                                   arrowsize=22, width=3, node_size=520,
-                                   edge_color=QUERY if kind == "query" else REPLY)
+            m = events[i - 1]
+            nx.draw_networkx_edges(nx.DiGraph([(m.sender, m.receiver)]), pos, ax=ax,
+                                   arrows=True, arrowsize=22, width=3, node_size=520,
+                                   edge_color=MSG_COLORS[m.kind])
+            # conteúdo da mensagem atual: quem pediu, o quê e o TTL restante
+            (x1, y1), (x2, y2) = pos[m.sender], pos[m.receiver]
+            text = (f"{m.resource} está em {m.found_at}\np/ {m.origin}" if m.kind == "reply"
+                    else f"origem={m.origin}\n{m.resource}  ttl={m.ttl}")
+            ax.text((x1 + x2) / 2, (y1 + y2) / 2, text, fontsize=7, ha="center",
+                    va="center", color=MSG_COLORS[m.kind],
+                    bbox=dict(boxstyle="round,pad=0.25", fc="white",
+                              ec=MSG_COLORS[m.kind], lw=0.8))
 
         msg_count = min(i, len(events))
         status = ""
@@ -109,6 +126,7 @@ def _legend(ax):
         Line2D([], [], marker="o", ls="", color=INVOLVED, markersize=10, label="recebeu a busca"),
         Line2D([], [], marker="o", ls="", color=FOUND, markersize=10, label="respondeu"),
         Line2D([], [], color=QUERY, lw=3, label="requisição"),
+        Line2D([], [], color=BACKTRACK, lw=3, label="backtrack"),
         Line2D([], [], color=REPLY, lw=3, label="resposta"),
     ]
     ax.legend(handles=items, loc="lower left", fontsize=8, frameon=False)

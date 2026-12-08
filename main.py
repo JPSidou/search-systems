@@ -5,14 +5,20 @@ Uso: .venv/bin/python main.py configs/esparsa12.yaml
 import random
 import sys
 
-from network import ConfigError, load_network
+from network import ConfigError, _natural_key, load_network
 from search import ALGORITHMS, search
+
+TRACE_LIMIT = 25  # máximo de mensagens mostradas direto no `search`
 
 HELP = f"""Comandos:
   search <node_id> <resource_id> <ttl> <algo>   faz uma busca
          algos: {', '.join(ALGORITHMS)}
+  trace                mostra todas as mensagens da última busca
   animar <node_id> <resource_id> <ttl> <algo> [arquivo.gif]
                        faz a busca e anima as mensagens (ou salva GIF)
+  join <novo_id> <nó_conhecido> <r1,r2,...>
+                       novo nó entra na rede conhecendo um nó
+  leave <node_id>      nó avisa os vizinhos e sai da rede
   rede                 mostra nós, vizinhos e recursos
   desenhar             abre uma janela com o desenho da rede
   cache [node_id]      mostra o cache da busca informada
@@ -36,6 +42,7 @@ def run_search(net, rng, args):
         print(f"erro: {e}")
         return None
 
+    print_trace(r["events"], TRACE_LIMIT)
     if r["found"]:
         print(f"  ENCONTRADO: {resource_id} está em {r['found_at']}")
         if len(r["path"]) > 1:
@@ -49,6 +56,54 @@ def run_search(net, rng, args):
     return r
 
 
+def print_trace(events, limit=None):
+    shown = events if limit is None else events[:limit]
+    for m in shown:
+        print(f"    {m.describe()}")
+    if len(events) > len(shown):
+        print(f"    ... mais {len(events) - len(shown)} mensagens (use 'trace' para ver todas)")
+
+
+def run_join(net, args):
+    if len(args) != 3:
+        print("uso: join <novo_id> <nó_conhecido> <r1,r2,...>")
+        return
+    new, known, res = args
+    try:
+        log = net.join(new, known, [r.strip() for r in res.split(",") if r.strip()])
+    except ValueError as e:
+        print(f"erro: {e}")
+        return
+    _print_topology_change(net, log, [new])
+
+
+def run_leave(net, args):
+    if len(args) != 1:
+        print("uso: leave <node_id>")
+        return
+    old = sorted(net.neighbors.get(args[0], ()))
+    try:
+        log = net.leave(args[0])
+    except ValueError as e:
+        print(f"erro: {e}")
+        return
+    _print_topology_change(net, log, old)
+
+
+def _print_topology_change(net, log, nodes):
+    for line in log:
+        print(f"    {line}")
+    for n in nodes:
+        print(f"  {n}: vizinhos=[{', '.join(sorted(net.neighbors[n], key=_natural_key))}]")
+    errors = net.validate()
+    if errors:
+        print("  AVISO: a rede ficou fora das regras:")
+        for e in errors:
+            print(f"    - {e}")
+    else:
+        print(f"  rede válida: {len(net.nodes)} nós, {len(net.edges)} arestas.")
+
+
 def run_animation(net, rng, args):
     if len(args) not in (4, 5):
         print("uso: animar <node_id> <resource_id> <ttl> <algo> [arquivo.gif]")
@@ -59,6 +114,7 @@ def run_animation(net, rng, args):
         node_id, resource_id, ttl, algo = args[:4]
         viz.animate_search(net, r, node_id, resource_id, algo, ttl,
                            save_path=args[4] if len(args) == 5 else None)
+    return r
 
 
 def show_cache(net, args):
@@ -91,6 +147,7 @@ def main():
     print(f"Configuração válida: {net.num_nodes} nós, {len(net.edges)} arestas.")
     print("Digite 'help' para ver os comandos.\n")
     rng = random.Random()
+    last = None  # resultado da última busca (para o comando trace)
 
     while True:
         try:
@@ -103,9 +160,18 @@ def main():
         cmd, *args = line.split()
 
         if cmd == "search":
-            run_search(net, rng, args)
+            last = run_search(net, rng, args) or last
+        elif cmd == "trace":
+            if last is None:
+                print("nenhuma busca feita ainda.")
+            else:
+                print_trace(last["events"])
         elif cmd == "animar":
-            run_animation(net, rng, args)
+            last = run_animation(net, rng, args) or last
+        elif cmd == "join":
+            run_join(net, args)
+        elif cmd == "leave":
+            run_leave(net, args)
         elif cmd == "rede":
             print(net.summary())
         elif cmd == "desenhar":

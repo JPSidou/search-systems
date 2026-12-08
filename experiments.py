@@ -2,7 +2,9 @@
 
 Para cada rede x algoritmo x TTL, roda a MESMA sequência de buscas
 (origem, recurso) e mede: média de mensagens, média de nós envolvidos e
-taxa de sucesso.
+taxa de sucesso. Também calcula mensagens por busca bem-sucedida
+(total de mensagens / buscas que acharam o recurso), que junta custo e
+eficácia num número só.
 
 - As buscas escolhem recursos de um conjunto de 10 recursos "populares",
   pedidos por origens aleatórias. Isso simula o cenário real em que recursos
@@ -61,13 +63,17 @@ def run():
                 rng = random.Random(SEED)
                 results = [search(net, o, r, ttl, algo, rng) for o, r in queries]
                 n = len(results)
+                found = sum(r["found"] for r in results)
+                total_msgs = sum(r["messages"] for r in results)
                 rows.append({
                     "rede": name,
                     "algoritmo": algo,
                     "ttl": ttl,
                     "msgs_media": round(sum(r["messages"] for r in results) / n, 2),
                     "nos_media": round(sum(r["nodes_involved"] for r in results) / n, 2),
-                    "sucesso_pct": round(100 * sum(r["found"] for r in results) / n, 1),
+                    "sucesso_pct": round(100 * found / n, 1),
+                    # sem nenhum sucesso o custo é indefinido (vazio no CSV, buraco no gráfico)
+                    "msgs_por_sucesso": round(total_msgs / found, 2) if found else None,
                 })
         print(f"ok: {name}")
     return rows
@@ -84,13 +90,15 @@ def save_table(rows):
     """Tabela resumo (Markdown) com TTL fixo, pronta para colar nos slides."""
     lines = [
         f"# Resumo (TTL = {TABLE_TTL}, {NUM_QUERIES} buscas por combinação)\n",
-        "| Rede | Algoritmo | Mensagens (média) | Nós envolvidos (média) | Sucesso |",
-        "|---|---|---|---|---|",
+        "| Rede | Algoritmo | Mensagens (média) | Nós envolvidos (média) | Sucesso "
+        "| Mensagens por sucesso |",
+        "|---|---|---|---|---|---|",
     ]
     for r in rows:
         if r["ttl"] == TABLE_TTL:
             lines.append(f"| {r['rede']} | {r['algoritmo']} | {r['msgs_media']} | "
-                         f"{r['nos_media']} | {r['sucesso_pct']}% |")
+                         f"{r['nos_media']} | {r['sucesso_pct']}% | "
+                         f"{r['msgs_por_sucesso'] if r['msgs_por_sucesso'] is not None else '-'} |")
     with open(f"{OUT_DIR}/resumo.md", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))
@@ -102,10 +110,11 @@ STYLE = {
     "informed_flooding":    {"color": "#f47230", "marker": "s", "ls": "--"},
     "random_walk":          {"color": "#00b894", "marker": "^", "ls": "-"},
     "informed_random_walk": {"color": "#f2a600", "marker": "D", "ls": "--"},
+    "random_walk_backtrack": {"color": "#8e5bd6", "marker": "v", "ls": "-."},
 }
 
 
-def plot(rows, metric, ylabel, title, filename):
+def plot(rows, metric, ylabel, title, filename, log=False):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -116,7 +125,8 @@ def plot(rows, metric, ylabel, title, filename):
         for algo in ALGORITHMS:
             pts = [r for r in rows if r["rede"] == name and r["algoritmo"] == algo]
             st = STYLE[algo]
-            ax.plot([p["ttl"] for p in pts], [p[metric] for p in pts], label=algo,
+            ys = [p[metric] if p[metric] is not None else float("nan") for p in pts]
+            ax.plot([p["ttl"] for p in pts], ys, label=algo,
                     color=st["color"], marker=st["marker"], linestyle=st["ls"],
                     linewidth=2, markersize=7, markeredgecolor="white", markeredgewidth=1.5)
         ax.set_title(name, fontsize=11, color="#222")
@@ -130,6 +140,12 @@ def plot(rows, metric, ylabel, title, filename):
         ax.tick_params(colors="#555", labelsize=9)
         if metric == "sucesso_pct":
             ax.set_ylim(0, 105)
+        elif log:
+            from matplotlib.ticker import FixedLocator, NullLocator, ScalarFormatter
+            ax.set_yscale("log")
+            ax.yaxis.set_major_locator(FixedLocator([1, 2, 5, 10, 20, 50, 100, 200, 500]))
+            ax.yaxis.set_major_formatter(ScalarFormatter())
+            ax.yaxis.set_minor_locator(NullLocator())
         else:
             ax.set_ylim(bottom=0)
     for ax in axes[1]:
@@ -138,10 +154,10 @@ def plot(rows, metric, ylabel, title, filename):
         ax.set_ylabel(ylabel, color="#444")
 
     handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False,
+    fig.legend(handles, labels, loc="upper center", ncol=3, frameon=False,
                bbox_to_anchor=(0.5, 0.965), fontsize=10)
     fig.suptitle(title, fontsize=14, x=0.5, y=0.995, color="#111")
-    fig.tight_layout(rect=(0, 0, 1, 0.935))
+    fig.tight_layout(rect=(0, 0, 1, 0.91))
     fig.savefig(f"{OUT_DIR}/{filename}", dpi=150)
     plt.close(fig)
 
@@ -157,4 +173,7 @@ if __name__ == "__main__":
          "Taxa de sucesso x TTL", "sucesso_por_ttl.png")
     plot(rows, "nos_media", "Nós envolvidos (média)",
          "Nós envolvidos por busca x TTL", "nos_por_ttl.png")
+    plot(rows, "msgs_por_sucesso", "Mensagens por sucesso (log)",
+         "Custo por busca bem-sucedida x TTL (menor é melhor)",
+         "mensagens_por_sucesso.png", log=True)
     print(f"\nArquivos gerados em {OUT_DIR}/")
